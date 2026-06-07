@@ -99,13 +99,76 @@ function initSchema(database: Database.Database) {
       FOREIGN KEY (import_batch_id) REFERENCES import_batch(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS field_mapping_config (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      file_type TEXT NOT NULL UNIQUE CHECK (file_type IN ('PO', 'RECEIPT', 'QC')),
+      mappings_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS import_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id INTEGER,
+      file_type TEXT CHECK (file_type IN ('PO', 'RECEIPT', 'QC')),
+      level TEXT NOT NULL CHECK (level IN ('INFO', 'WARN', 'ERROR')),
+      message TEXT NOT NULL,
+      details TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (batch_id) REFERENCES import_batch(id) ON DELETE SET NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_exception_type ON exception_record(type);
     CREATE INDEX IF NOT EXISTS idx_exception_status ON exception_record(review_status);
     CREATE INDEX IF NOT EXISTS idx_exception_sku ON exception_record(sku);
     CREATE INDEX IF NOT EXISTS idx_po_sku ON purchase_order(sku);
+    CREATE INDEX IF NOT EXISTS idx_po_supplier ON purchase_order(supplier);
     CREATE INDEX IF NOT EXISTS idx_receipt_sku ON receipt_order(sku);
+    CREATE INDEX IF NOT EXISTS idx_receipt_warehouse ON receipt_order(warehouse);
     CREATE INDEX IF NOT EXISTS idx_qc_sku ON qc_record(sku);
+    CREATE INDEX IF NOT EXISTS idx_import_log_batch ON import_log(batch_id);
+    CREATE INDEX IF NOT EXISTS idx_import_log_level ON import_log(level);
+
+    CREATE TABLE IF NOT EXISTS weekly_report (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      report_name TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      supplier TEXT,
+      warehouse TEXT,
+      exception_type TEXT,
+      filters_json TEXT NOT NULL,
+      summary_json TEXT NOT NULL,
+      details_json TEXT NOT NULL,
+      generated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_weekly_report_dates ON weekly_report(start_date, end_date);
+    CREATE INDEX IF NOT EXISTS idx_weekly_report_name ON weekly_report(report_name);
   `);
+
+  const exceptionCols = database
+    .prepare("PRAGMA table_info(exception_record)")
+    .all() as { name: string }[];
+  const colNames = new Set(exceptionCols.map((c) => c.name));
+  if (!colNames.has('supplier')) {
+    database.exec('ALTER TABLE exception_record ADD COLUMN supplier TEXT');
+  }
+  if (!colNames.has('ref_date')) {
+    database.exec('ALTER TABLE exception_record ADD COLUMN ref_date TEXT');
+  }
+  const idxCheck1 = database
+    .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_exception_supplier'")
+    .get();
+  if (!idxCheck1) {
+    database.exec('CREATE INDEX idx_exception_supplier ON exception_record(supplier)');
+  }
+  const idxCheck2 = database
+    .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_exception_ref_date'")
+    .get();
+  if (!idxCheck2) {
+    database.exec('CREATE INDEX idx_exception_ref_date ON exception_record(ref_date)');
+  }
 }
 
 export default getDb;

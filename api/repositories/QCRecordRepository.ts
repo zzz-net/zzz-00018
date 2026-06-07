@@ -32,27 +32,92 @@ function rowToQC(row: QCRow): QCRecord {
 }
 
 export class QCRecordRepository {
-  bulkInsert(items: Omit<QCRecord, 'id' | 'createdAt'>[]): number {
+  bulkInsert(items: Omit<QCRecord, 'id' | 'createdAt'>[], overwrite = false): number {
     const db = getDb();
+    const now = new Date().toISOString();
+    const norm = (v: unknown) => (v === undefined || v === null ? null : v);
+
+    if (overwrite) {
+      const upsertStmt = db.prepare(
+        `INSERT INTO qc_record 
+         (qc_no, receipt_no, sku, quantity, result, inspector, qc_date, remark, import_batch_id, created_at)
+         VALUES (@qcNo, @receiptNo, @sku, @quantity, @result, @inspector, @qcDate, @remark, @importBatchId, @createdAt)
+         ON CONFLICT(qc_no, sku) DO UPDATE SET
+           receipt_no = excluded.receipt_no,
+           quantity = excluded.quantity,
+           result = excluded.result,
+           inspector = excluded.inspector,
+           qc_date = excluded.qc_date,
+           remark = excluded.remark,
+           import_batch_id = excluded.import_batch_id`
+      );
+      const tx = db.transaction((itemsTx) => {
+        let count = 0;
+        for (const q of itemsTx) {
+          const info = upsertStmt.run({
+            qcNo: q.qcNo,
+            receiptNo: q.receiptNo,
+            sku: q.sku,
+            quantity: norm(q.quantity),
+            result: q.result,
+            inspector: norm(q.inspector),
+            qcDate: norm(q.qcDate),
+            remark: norm(q.remark),
+            importBatchId: q.importBatchId,
+            createdAt: now,
+          });
+          if (info.changes > 0) count++;
+        }
+        return count;
+      });
+      return tx(items);
+    }
+
     const stmt = db.prepare(
       `INSERT OR IGNORE INTO qc_record 
        (qc_no, receipt_no, sku, quantity, result, inspector, qc_date, remark, import_batch_id, created_at)
        VALUES (@qcNo, @receiptNo, @sku, @quantity, @result, @inspector, @qcDate, @remark, @importBatchId, @createdAt)`
     );
-    const now = new Date().toISOString();
-    const normalize = (v: unknown) => (v === undefined ? null : v);
-    const insertMany = db.transaction((items) => {
+    const insertMany = db.transaction((itemsTx) => {
       let count = 0;
-      for (const q of items) {
-        const params: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(q)) params[k] = normalize(v);
-        params.createdAt = now;
-        const info = stmt.run(params);
+      for (const q of itemsTx) {
+        const info = stmt.run({
+          qcNo: q.qcNo,
+          receiptNo: q.receiptNo,
+          sku: q.sku,
+          quantity: norm(q.quantity),
+          result: q.result,
+          inspector: norm(q.inspector),
+          qcDate: norm(q.qcDate),
+          remark: norm(q.remark),
+          importBatchId: q.importBatchId,
+          createdAt: now,
+        });
         if (info.changes > 0) count++;
       }
       return count;
     });
     return insertMany(items);
+  }
+
+  findConflicts(items: Omit<QCRecord, 'id' | 'createdAt'>[]): Array<{
+    key: string;
+    existing: QCRecord;
+    incoming: Omit<QCRecord, 'id' | 'createdAt'>;
+  }> {
+    const conflicts: Array<{
+      key: string;
+      existing: QCRecord;
+      incoming: Omit<QCRecord, 'id' | 'createdAt'>;
+    }> = [];
+    for (const item of items) {
+      const key = `${item.qcNo}|${item.sku}`;
+      const existing = this.findByQcNo(item.qcNo, item.sku);
+      if (existing) {
+        conflicts.push({ key, existing, incoming: item });
+      }
+    }
+    return conflicts;
   }
 
   findAll(): QCRecord[] {
@@ -85,7 +150,7 @@ export class QCRecordRepository {
     return row.cnt;
   }
 
-  findConflicts(): { receipt_no: string; sku: string }[] {
+  findResultConflicts(): { receipt_no: string; sku: string }[] {
     const db = getDb();
     return db.prepare(
       `SELECT receipt_no, sku FROM qc_record

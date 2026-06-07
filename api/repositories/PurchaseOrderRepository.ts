@@ -30,27 +30,90 @@ function rowToPO(row: PORow): PurchaseOrder {
 }
 
 export class PurchaseOrderRepository {
-  bulkInsert(items: Omit<PurchaseOrder, 'id' | 'createdAt'>[]): number {
+  bulkInsert(items: Omit<PurchaseOrder, 'id' | 'createdAt'>[], overwrite = false): number {
     const db = getDb();
+    const now = new Date().toISOString();
+    const norm = (v: unknown) => (v === undefined || v === null ? null : v);
+
+    if (overwrite) {
+      const upsertStmt = db.prepare(
+        `INSERT INTO purchase_order 
+         (po_no, sku, sku_name, quantity, unit, expected_date, supplier, import_batch_id, created_at)
+         VALUES (@poNo, @sku, @skuName, @quantity, @unit, @expectedDate, @supplier, @importBatchId, @createdAt)
+         ON CONFLICT(po_no, sku) DO UPDATE SET
+           sku_name = excluded.sku_name,
+           quantity = excluded.quantity,
+           unit = excluded.unit,
+           expected_date = excluded.expected_date,
+           supplier = excluded.supplier,
+           import_batch_id = excluded.import_batch_id`
+      );
+      const tx = db.transaction((pos: typeof items) => {
+        let count = 0;
+        for (const po of pos) {
+          const info = upsertStmt.run({
+            poNo: po.poNo,
+            sku: po.sku,
+            skuName: norm(po.skuName),
+            quantity: po.quantity,
+            unit: norm(po.unit),
+            expectedDate: norm(po.expectedDate),
+            supplier: norm(po.supplier),
+            importBatchId: po.importBatchId,
+            createdAt: now,
+          });
+          if (info.changes > 0) count++;
+        }
+        return count;
+      });
+      return tx(items);
+    }
+
     const stmt = db.prepare(
       `INSERT OR IGNORE INTO purchase_order 
        (po_no, sku, sku_name, quantity, unit, expected_date, supplier, import_batch_id, created_at)
        VALUES (@poNo, @sku, @skuName, @quantity, @unit, @expectedDate, @supplier, @importBatchId, @createdAt)`
     );
-    const now = new Date().toISOString();
-    const normalize = (v: unknown) => (v === undefined ? null : v);
     const insertMany = db.transaction((pos: typeof items) => {
       let count = 0;
       for (const po of pos) {
-        const params: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(po)) params[k] = normalize(v);
-        params.createdAt = now;
-        const info = stmt.run(params);
+        const info = stmt.run({
+          poNo: po.poNo,
+          sku: po.sku,
+          skuName: norm(po.skuName),
+          quantity: po.quantity,
+          unit: norm(po.unit),
+          expectedDate: norm(po.expectedDate),
+          supplier: norm(po.supplier),
+          importBatchId: po.importBatchId,
+          createdAt: now,
+        });
         if (info.changes > 0) count++;
       }
       return count;
     });
     return insertMany(items);
+  }
+
+  findConflicts(items: Omit<PurchaseOrder, 'id' | 'createdAt'>[]): Array<{
+    key: string;
+    existing: PurchaseOrder;
+    incoming: Omit<PurchaseOrder, 'id' | 'createdAt'>;
+  }> {
+    const db = getDb();
+    const conflicts: Array<{
+      key: string;
+      existing: PurchaseOrder;
+      incoming: Omit<PurchaseOrder, 'id' | 'createdAt'>;
+    }> = [];
+    for (const item of items) {
+      const key = `${item.poNo}|${item.sku}`;
+      const existing = this.findByPoAndSku(item.poNo, item.sku);
+      if (existing) {
+        conflicts.push({ key, existing, incoming: item });
+      }
+    }
+    return conflicts;
   }
 
   findAll(): PurchaseOrder[] {
@@ -83,6 +146,26 @@ export class PurchaseOrderRepository {
     const db = getDb();
     const row = db.prepare('SELECT COALESCE(SUM(quantity), 0) as total FROM purchase_order').get() as { total: number };
     return row.total;
+  }
+
+  getSupplierFor(poNo: string, sku: string): string | null {
+    const db = getDb();
+    const row = db.prepare(
+      'SELECT supplier FROM purchase_order WHERE po_no = ? AND sku = ?'
+    ).get(poNo, sku) as { supplier?: string } | undefined;
+    return row?.supplier ?? null;
+  }
+
+  getSupplierMap(): Map<string, string> {
+    const db = getDb();
+    const rows = db.prepare(
+      'SELECT po_no, sku, supplier FROM purchase_order WHERE supplier IS NOT NULL'
+    ).all() as { po_no: string; sku: string; supplier: string }[];
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      map.set(`${r.po_no}|${r.sku}`, r.supplier);
+    }
+    return map;
   }
 }
 

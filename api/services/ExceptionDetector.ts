@@ -29,6 +29,34 @@ export function detectExceptions(batchId: number): NewException[] {
   const receiptOrders = receiptOrderRepo.findAll();
   const qcRecords = qcRecordRepo.findAll();
 
+  const poByPoSku = new Map<string, typeof purchaseOrders[number]>();
+  const supplierByPoSku = new Map<string, string>();
+  for (const po of purchaseOrders) {
+    const key = `${po.poNo}|${po.sku}`;
+    poByPoSku.set(key, po);
+    if (po.supplier) supplierByPoSku.set(key, po.supplier);
+  }
+
+  const supplierBySku = new Map<string, string>();
+  const expectedDateByPoSku = new Map<string, string>();
+  for (const po of purchaseOrders) {
+    const key = `${po.poNo}|${po.sku}`;
+    if (po.supplier) supplierBySku.set(po.sku, po.supplier);
+    if (po.expectedDate) expectedDateByPoSku.set(key, po.expectedDate);
+  }
+
+  const receivedDateByReceiptSku = new Map<string, string>();
+  for (const r of receiptOrders) {
+    const key = `${r.receiptNo}|${r.sku}`;
+    if (r.receivedDate) receivedDateByReceiptSku.set(key, r.receivedDate);
+  }
+
+  const qcDateByReceiptSku = new Map<string, string>();
+  for (const q of qcRecords) {
+    const key = `${q.receiptNo}|${q.sku}`;
+    if (q.qcDate) qcDateByReceiptSku.set(key, q.qcDate);
+  }
+
   const poSkus = purchaseOrderRepo.findAllSkus();
   const receiptByPoSku = receiptOrderRepo.groupByPoAndSku();
   const receiptBySku = new Map<string, number>();
@@ -39,6 +67,8 @@ export function detectExceptions(batchId: number): NewException[] {
   for (const po of purchaseOrders) {
     const key = `${po.poNo}|${po.sku}`;
     const received = receiptByPoSku.get(key) ?? 0;
+    const supplier = supplierByPoSku.get(key) ?? supplierBySku.get(po.sku);
+    const refDate = expectedDateByPoSku.get(key);
 
     if (received === 0) {
       exceptions.push(
@@ -50,6 +80,8 @@ export function detectExceptions(batchId: number): NewException[] {
           {
             poNo: po.poNo,
             skuName: po.skuName,
+            supplier,
+            refDate,
             expectedQty: po.quantity,
             actualQty: 0,
             diffQty: -po.quantity,
@@ -66,6 +98,8 @@ export function detectExceptions(batchId: number): NewException[] {
           {
             poNo: po.poNo,
             skuName: po.skuName,
+            supplier,
+            refDate,
             expectedQty: po.quantity,
             actualQty: received,
             diffQty: received - po.quantity,
@@ -82,6 +116,8 @@ export function detectExceptions(batchId: number): NewException[] {
           {
             poNo: po.poNo,
             skuName: po.skuName,
+            supplier,
+            refDate,
             expectedQty: po.quantity,
             actualQty: received,
             diffQty: received - po.quantity,
@@ -93,6 +129,8 @@ export function detectExceptions(batchId: number): NewException[] {
 
   for (const r of receiptOrders) {
     if (!poSkus.has(r.sku)) {
+      const supplier = supplierBySku.get(r.sku);
+      const refDate = receivedDateByReceiptSku.get(`${r.receiptNo}|${r.sku}`);
       exceptions.push(
         makeException(
           'UNMATCHED_SKU',
@@ -102,6 +140,8 @@ export function detectExceptions(batchId: number): NewException[] {
           {
             poNo: r.poNo,
             receiptNo: r.receiptNo,
+            supplier,
+            refDate,
             actualQty: r.quantity,
           }
         )
@@ -120,13 +160,15 @@ export function detectExceptions(batchId: number): NewException[] {
       const [receiptNo, sku] = key.split('|');
       if (!seenReceiptSku.has(key)) {
         seenReceiptSku.add(key);
+        const supplier = supplierBySku.get(sku);
+        const refDate = receivedDateByReceiptSku.get(key);
         exceptions.push(
           makeException(
             'DUPLICATE',
             sku,
             `收货单 ${receiptNo} 的 SKU ${sku} 重复收货 ${cnt} 次`,
             batchId,
-            { receiptNo }
+            { receiptNo, supplier, refDate }
           )
         );
       }
@@ -144,6 +186,8 @@ export function detectExceptions(batchId: number): NewException[] {
     const results = new Set(qcs.map((q) => q.result));
     if (results.size > 1) {
       const [receiptNo, sku] = key.split('|');
+      const supplier = supplierBySku.get(sku);
+      const refDate = qcDateByReceiptSku.get(key);
       exceptions.push(
         makeException(
           'CONFLICT',
@@ -153,6 +197,8 @@ export function detectExceptions(batchId: number): NewException[] {
           {
             receiptNo,
             qcNo: qcs[0]?.qcNo,
+            supplier,
+            refDate,
           }
         )
       );
@@ -169,6 +215,8 @@ export function detectExceptions(batchId: number): NewException[] {
     const qcs = qcByReceiptSku.get(key) ?? [];
     const hasFail = qcs.some((q) => q.result === 'FAIL');
     if (hasFail) {
+      const supplier = supplierBySku.get(r.sku);
+      const refDate = qcDateByReceiptSku.get(key) ?? receivedDateByReceiptSku.get(key);
       exceptions.push(
         makeException(
           'QC_FAIL_IN_STOCK',
@@ -178,6 +226,8 @@ export function detectExceptions(batchId: number): NewException[] {
           {
             receiptNo: r.receiptNo,
             qcNo: qcs.find((q) => q.result === 'FAIL')?.qcNo,
+            supplier,
+            refDate,
             actualQty: r.quantity,
           }
         )

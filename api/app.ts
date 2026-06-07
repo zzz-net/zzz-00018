@@ -12,6 +12,7 @@ import path from 'path'
 import dotenv from 'dotenv'
 import { fileURLToPath } from 'url'
 import dashboardRoutes from './routes/dashboard.js'
+import weeklyReportRoutes from './routes/weeklyReport.js'
 
 // for esm mode
 const __filename = fileURLToPath(import.meta.url)
@@ -30,6 +31,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }))
  * API Routes
  */
 app.use('/api', dashboardRoutes)
+app.use('/api/weekly-reports', weeklyReportRoutes)
 
 /**
  * health

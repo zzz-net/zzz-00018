@@ -15,6 +15,8 @@ interface ExceptionRow {
   qc_no?: string;
   sku: string;
   sku_name?: string;
+  supplier?: string;
+  ref_date?: string;
   expected_qty?: number;
   actual_qty?: number;
   diff_qty?: number;
@@ -37,6 +39,8 @@ function rowToException(row: ExceptionRow): ExceptionRecord {
     qcNo: row.qc_no,
     sku: row.sku,
     skuName: row.sku_name,
+    supplier: row.supplier,
+    refDate: row.ref_date,
     expectedQty: row.expected_qty,
     actualQty: row.actual_qty,
     diffQty: row.diff_qty,
@@ -56,9 +60,9 @@ export class ExceptionRecordRepository {
     const db = getDb();
     const stmt = db.prepare(
       `INSERT INTO exception_record 
-       (type, po_no, receipt_no, qc_no, sku, sku_name, expected_qty, actual_qty, diff_qty,
+       (type, po_no, receipt_no, qc_no, sku, sku_name, supplier, ref_date, expected_qty, actual_qty, diff_qty,
         description, review_status, reviewer, review_remark, reviewed_at, import_batch_id, created_at, updated_at)
-       VALUES (@type, @poNo, @receiptNo, @qcNo, @sku, @skuName, @expectedQty, @actualQty, @diffQty,
+       VALUES (@type, @poNo, @receiptNo, @qcNo, @sku, @skuName, @supplier, @refDate, @expectedQty, @actualQty, @diffQty,
                @description, @reviewStatus, @reviewer, @reviewRemark, @reviewedAt, @importBatchId, @createdAt, @updatedAt)`
     );
     const now = new Date().toISOString();
@@ -73,6 +77,8 @@ export class ExceptionRecordRepository {
           qcNo: norm(e.qcNo),
           sku: e.sku,
           skuName: norm(e.skuName),
+          supplier: norm(e.supplier),
+          refDate: norm(e.refDate),
           expectedQty: norm(e.expectedQty),
           actualQty: norm(e.actualQty),
           diffQty: norm(e.diffQty),
@@ -108,6 +114,18 @@ export class ExceptionRecordRepository {
     if (params.sku) {
       conditions.push('sku LIKE ?');
       values.push(`%${params.sku}%`);
+    }
+    if (params.supplier) {
+      conditions.push('supplier LIKE ?');
+      values.push(`%${params.supplier}%`);
+    }
+    if (params.dateFrom) {
+      conditions.push('ref_date >= ?');
+      values.push(params.dateFrom);
+    }
+    if (params.dateTo) {
+      conditions.push('ref_date <= ?');
+      values.push(params.dateTo);
     }
     if (params.batchId) {
       conditions.push('import_batch_id = ?');
@@ -238,6 +256,18 @@ export class ExceptionRecordRepository {
       conditions.push('sku LIKE ?');
       values.push(`%${params.sku}%`);
     }
+    if (params.supplier) {
+      conditions.push('supplier LIKE ?');
+      values.push(`%${params.supplier}%`);
+    }
+    if (params.dateFrom) {
+      conditions.push('ref_date >= ?');
+      values.push(params.dateFrom);
+    }
+    if (params.dateTo) {
+      conditions.push('ref_date <= ?');
+      values.push(params.dateTo);
+    }
     if (params.batchId) {
       conditions.push('import_batch_id = ?');
       values.push(params.batchId);
@@ -248,6 +278,65 @@ export class ExceptionRecordRepository {
       `SELECT * FROM exception_record ${whereClause} ORDER BY created_at DESC`
     ).all(...values) as ExceptionRow[];
     return rows.map(rowToException);
+  }
+
+  findForWeeklyReport(params: {
+    startDate: string;
+    endDate: string;
+    supplier?: string;
+    warehouse?: string;
+    exceptionType?: ExceptionType;
+  }): ExceptionRecord[] {
+    const db = getDb();
+    const conditions: string[] = [];
+    const values: (string | number)[] = [];
+
+    conditions.push('er.created_at >= ?');
+    values.push(params.startDate + 'T00:00:00.000Z');
+    conditions.push('er.created_at <= ?');
+    values.push(params.endDate + 'T23:59:59.999Z');
+
+    if (params.exceptionType) {
+      conditions.push('er.type = ?');
+      values.push(params.exceptionType);
+    }
+
+    const joins: string[] = [];
+    if (params.supplier) {
+      joins.push('LEFT JOIN purchase_order po ON er.po_no = po.po_no AND er.sku = po.sku');
+      conditions.push('po.supplier = ?');
+      values.push(params.supplier);
+    }
+    if (params.warehouse) {
+      joins.push('LEFT JOIN receipt_order ro ON er.receipt_no = ro.receipt_no AND er.sku = ro.sku');
+      conditions.push('ro.warehouse = ?');
+      values.push(params.warehouse);
+    }
+
+    const joinStr = joins.join(' ');
+    const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+    const rows = db
+      .prepare(
+        `SELECT DISTINCT er.* FROM exception_record er ${joinStr} ${whereClause} ORDER BY er.created_at DESC`
+      )
+      .all(...values) as ExceptionRow[];
+    return rows.map(rowToException);
+  }
+
+  getDistinctSuppliers(): string[] {
+    const db = getDb();
+    const rows = db
+      .prepare('SELECT DISTINCT supplier FROM purchase_order WHERE supplier IS NOT NULL AND supplier != \'\'')
+      .all() as { supplier: string }[];
+    return rows.map((r) => r.supplier).sort();
+  }
+
+  getDistinctWarehouses(): string[] {
+    const db = getDb();
+    const rows = db
+      .prepare('SELECT DISTINCT warehouse FROM receipt_order WHERE warehouse IS NOT NULL AND warehouse != \'\'')
+      .all() as { warehouse: string }[];
+    return rows.map((r) => r.warehouse).sort();
   }
 }
 

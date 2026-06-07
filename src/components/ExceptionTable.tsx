@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, Filter, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { Search, Filter, ChevronLeft, ChevronRight, RefreshCw, Download, Eye } from 'lucide-react';
 import useDashboardStore from '../store/useDashboardStore';
 import {
   EXCEPTION_TYPE_LABELS,
@@ -9,6 +9,7 @@ import {
   type ExceptionRecord,
 } from '../../shared/types';
 import ReviewModal from './ReviewModal';
+import api from '../utils/api';
 
 const exceptionColors: Record<ExceptionType, string> = {
   NOT_ARRIVED: 'bg-slate-500/20 text-slate-300 border-slate-500/50',
@@ -26,7 +27,11 @@ const statusColors: Record<ReviewStatus, string> = {
   REJECTED: 'bg-rose-500/20 text-rose-300 border-rose-500/50',
 };
 
-const ExceptionTable: React.FC = () => {
+interface ExceptionTableProps {
+  onShowSource: (r: ExceptionRecord) => void;
+}
+
+const ExceptionTable: React.FC<ExceptionTableProps> = ({ onShowSource }) => {
   const {
     exceptions,
     filters,
@@ -35,6 +40,7 @@ const ExceptionTable: React.FC = () => {
     refreshAll,
     loading,
     batches,
+    suppliers,
   } = useDashboardStore();
   const [selected, setSelected] = useState<ExceptionRecord | null>(null);
   const [skuInput, setSkuInput] = useState(filters.sku ?? '');
@@ -42,6 +48,18 @@ const ExceptionTable: React.FC = () => {
   const updateFilter = (patch: Partial<typeof filters>) => {
     setFilters({ ...patch, page: 1 });
     setTimeout(() => loadExceptions(), 0);
+  };
+
+  const handleExport = () => {
+    const params: Record<string, string> = {};
+    (Object.keys(filters) as (keyof typeof filters)[]).forEach((k) => {
+      const v = filters[k];
+      if (v !== undefined && v !== null && v !== '' && k !== 'page' && k !== 'pageSize') {
+        params[k] = String(v);
+      }
+    });
+    const url = api.getExportUrl(filters);
+    window.open(url, '_blank');
   };
 
   const totalPages = exceptions ? Math.ceil(exceptions.total / exceptions.pageSize) : 0;
@@ -69,6 +87,31 @@ const ExceptionTable: React.FC = () => {
               className="bg-slate-900/70 border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 w-40"
             />
           </div>
+
+          <select
+            value={filters.supplier ?? ''}
+            onChange={(e) => updateFilter({ supplier: e.target.value || undefined })}
+            className="bg-slate-900/70 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 max-w-[160px]"
+          >
+            <option value="">全部供应商</option>
+            {suppliers.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+
+          <input
+            type="date"
+            value={filters.dateFrom ?? ''}
+            onChange={(e) => updateFilter({ dateFrom: e.target.value || undefined })}
+            className="bg-slate-900/70 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+          />
+          <span className="text-xs text-slate-400">至</span>
+          <input
+            type="date"
+            value={filters.dateTo ?? ''}
+            onChange={(e) => updateFilter({ dateTo: e.target.value || undefined })}
+            className="bg-slate-900/70 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+          />
 
           <select
             value={filters.type ?? ''}
@@ -99,7 +142,7 @@ const ExceptionTable: React.FC = () => {
             onChange={(e) =>
               updateFilter({ batchId: e.target.value ? Number(e.target.value) : undefined })
             }
-            className="bg-slate-900/70 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 max-w-[180px]"
+            className="bg-slate-900/70 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 max-w-[160px]"
           >
             <option value="">全部批次</option>
             {batches.map((b) => (
@@ -108,6 +151,14 @@ const ExceptionTable: React.FC = () => {
               </option>
             ))}
           </select>
+
+          <button
+            onClick={handleExport}
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white transition-colors"
+          >
+            <Download size={14} />
+            导出 CSV
+          </button>
 
           <button
             onClick={() => refreshAll()}
@@ -125,20 +176,21 @@ const ExceptionTable: React.FC = () => {
           <thead>
             <tr className="text-xs text-slate-400 border-b border-slate-700/60 bg-slate-900/50">
               <th className="px-4 py-3 text-left font-medium">异常类型</th>
+              <th className="px-4 py-3 text-left font-medium">供应商</th>
+              <th className="px-4 py-3 text-left font-medium">参考日期</th>
               <th className="px-4 py-3 text-left font-medium">SKU</th>
               <th className="px-4 py-3 text-left font-medium">单据</th>
               <th className="px-4 py-3 text-right font-medium">预期/实际/差异</th>
               <th className="px-4 py-3 text-left font-medium max-w-md">描述</th>
               <th className="px-4 py-3 text-left font-medium">复核状态</th>
               <th className="px-4 py-3 text-left font-medium">处理人</th>
-              <th className="px-4 py-3 text-left font-medium">更新时间</th>
               <th className="px-4 py-3 text-center font-medium">操作</th>
             </tr>
           </thead>
           <tbody>
             {!exceptions || exceptions.data.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-4 py-16 text-center text-slate-500 text-sm">
+                <td colSpan={10} className="px-4 py-16 text-center text-slate-500 text-sm">
                   {loading ? '加载中...' : '暂无异常数据'}
                 </td>
               </tr>
@@ -155,6 +207,8 @@ const ExceptionTable: React.FC = () => {
                       {EXCEPTION_TYPE_LABELS[row.type]}
                     </span>
                   </td>
+                  <td className="px-4 py-3 text-xs text-slate-300">{row.supplier || '-'}</td>
+                  <td className="px-4 py-3 text-xs text-slate-400">{row.refDate || '-'}</td>
                   <td className="px-4 py-3">
                     <div className="font-mono text-xs text-slate-200">{row.sku}</div>
                     {row.skuName && <div className="text-xs text-slate-500">{row.skuName}</div>}
@@ -197,16 +251,22 @@ const ExceptionTable: React.FC = () => {
                       </div>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-xs text-slate-500">
-                    {row.updatedAt ? new Date(row.updatedAt).toLocaleString('zh-CN') : '-'}
-                  </td>
                   <td className="px-4 py-3 text-center">
-                    <button
-                      onClick={() => setSelected(row)}
-                      className="text-xs px-3 py-1 rounded-md bg-indigo-600/80 hover:bg-indigo-500 text-white transition-colors"
-                    >
-                      复核
-                    </button>
+                    <div className="flex items-center justify-center gap-1">
+                      <button
+                        onClick={() => onShowSource(row)}
+                        title="查看来源"
+                        className="text-xs p-1 rounded-md bg-slate-700/60 hover:bg-slate-600 text-slate-200 transition-colors"
+                      >
+                        <Eye size={14} />
+                      </button>
+                      <button
+                        onClick={() => setSelected(row)}
+                        className="text-xs px-3 py-1 rounded-md bg-indigo-600/80 hover:bg-indigo-500 text-white transition-colors"
+                      >
+                        复核
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))

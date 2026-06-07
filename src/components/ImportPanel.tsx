@@ -1,7 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Upload, FileSpreadsheet, X, CheckCircle2, AlertOctagon } from 'lucide-react';
 import useDashboardStore from '../store/useDashboardStore';
-import { FILE_TYPE_LABELS, type FileType } from '../../shared/types';
+import { FILE_TYPE_LABELS, type FileType, type ConflictStrategy } from '../../shared/types';
 
 const fileTypes: { type: FileType; color: string; desc: string }[] = [
   { type: 'PO', color: 'bg-blue-500/20 text-blue-300 border-blue-500/50', desc: '采购单' },
@@ -15,17 +15,54 @@ const ImportPanel: React.FC = () => {
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const importFile = useDashboardStore((s) => s.importFile);
+  const checkImportConflict = useDashboardStore((s) => s.checkImportConflict);
   const loading = useDashboardStore((s) => s.loading);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const evt = e as CustomEvent;
+      doImport(evt.detail.fileType, evt.detail.file, evt.detail.strategy);
+    };
+    window.addEventListener('resolve-import', handler as EventListener);
+    return () => window.removeEventListener('resolve-import', handler as EventListener);
+  }, []);
+
+  const doImport = async (type: FileType, file: File, strategy: ConflictStrategy = 'SKIP') => {
+    setMessage(null);
+    const result = await importFile(type, file, strategy);
+    if (!result.success || (result.errors && result.errors.length > 0)) {
+      setMessage({
+        type: 'error',
+        text: (result.errors || ['导入失败']).slice(0, 3).join('；'),
+      });
+    } else {
+      let text = `${FILE_TYPE_LABELS[type]}导入成功`;
+      if (result.duplicateCount && result.duplicateCount > 0) {
+        text += `（跳过 ${result.duplicateCount} 条重复）`;
+      }
+      setMessage({ type: 'success', text });
+    }
+    if (inputRef.current) inputRef.current.value = '';
+  };
 
   const handleFile = async (file: File) => {
     setMessage(null);
-    const result = await importFile(activeType, file);
-    if (result.errors && result.errors.length > 0) {
-      setMessage({ type: 'error', text: result.errors.slice(0, 3).join('；') });
-    } else {
-      setMessage({ type: 'success', text: `${FILE_TYPE_LABELS[activeType]}导入成功` });
+    try {
+      const conflict = await checkImportConflict(activeType, file);
+      const hasDup = conflict.conflicts.some((c) => c.count > 0);
+      if (hasDup) {
+        window.dispatchEvent(
+          new CustomEvent('show-conflict', {
+            detail: { conflict, fileType: activeType, fileName: file.name, file },
+          })
+        );
+      } else {
+        await doImport(activeType, file, 'SKIP');
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setMessage({ type: 'error', text: msg });
     }
-    if (inputRef.current) inputRef.current.value = '';
   };
 
   const onDrop = (e: React.DragEvent) => {
@@ -117,10 +154,13 @@ const ImportPanel: React.FC = () => {
       <div className="mt-3 text-xs text-slate-500">
         <p className="mb-1">必填字段：</p>
         <ul className="list-disc list-inside space-y-0.5">
-          <li>采购单 (PO): poNo, sku, quantity</li>
-          <li>收货单 (RECEIPT): receiptNo, poNo, sku, quantity</li>
-          <li>质检记录 (QC): qcNo, receiptNo, sku, quantity, result</li>
+          <li>采购单 (PO): poNo, sku, expectedQty</li>
+          <li>收货单 (RECEIPT): receiptNo, poNo, sku, receivedQty</li>
+          <li>质检记录 (QC): qcNo, receiptNo, sku, qcResult</li>
         </ul>
+        <p className="mt-2 text-slate-600">
+          若列名不同，可在右上角「字段映射」中配置。
+        </p>
       </div>
     </div>
   );
