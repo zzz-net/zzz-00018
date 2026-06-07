@@ -58,7 +58,6 @@ function initSchema(database: Database.Database) {
       operator TEXT,
       import_batch_id INTEGER NOT NULL,
       created_at TEXT NOT NULL,
-      UNIQUE(receipt_no, sku),
       FOREIGN KEY (import_batch_id) REFERENCES import_batch(id) ON DELETE CASCADE
     );
 

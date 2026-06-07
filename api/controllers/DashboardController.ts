@@ -140,9 +140,15 @@ export class DashboardController {
     }
   }
 
-  async exportCsv(_req: Request, res: Response) {
+  async exportCsv(req: Request, res: Response) {
     try {
-      const records = exceptionRepo.findAllForExport();
+      const params: ExceptionQueryParams = {
+        type: (req.query.type as ExceptionType) || undefined,
+        reviewStatus: (req.query.reviewStatus as ReviewStatus) || undefined,
+        sku: (req.query.sku as string) || undefined,
+        batchId: req.query.batchId ? Number(req.query.batchId) : undefined,
+      };
+      const records = exceptionRepo.findAllForExport(params);
       const header = [
         'ID',
         '异常类型',

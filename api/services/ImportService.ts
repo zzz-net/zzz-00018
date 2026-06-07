@@ -22,6 +22,7 @@ function parseCsv(buffer: Buffer): Record<string, unknown>[] {
     skip_empty_lines: true,
     trim: true,
     bom: true,
+    relax_column_count: true,
   });
 }
 
@@ -95,8 +96,13 @@ export class ImportService {
         );
       }
 
-      exceptionRepo.deleteByBatchId(batch.id);
-      const newExceptions = detectExceptions(batch.id);
+      const reviewedBackup = exceptionRepo.findAllReviewed();
+      exceptionRepo.deleteAll();
+      const newExceptions = detectExceptions(batch.id).map((e) => {
+        const key = `${e.type}|${e.poNo ?? ''}|${e.receiptNo ?? ''}|${e.qcNo ?? ''}|${e.sku}`;
+        const reviewed = reviewedBackup.get(key);
+        return reviewed ? { ...e, ...reviewed } : e;
+      });
       const exceptionCount = exceptionRepo.bulkInsert(newExceptions);
 
       batchRepo.updateCounts(batch.id, recordCount, exceptionCount);

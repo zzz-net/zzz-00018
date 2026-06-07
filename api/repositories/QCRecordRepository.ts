@@ -40,10 +40,14 @@ export class QCRecordRepository {
        VALUES (@qcNo, @receiptNo, @sku, @quantity, @result, @inspector, @qcDate, @remark, @importBatchId, @createdAt)`
     );
     const now = new Date().toISOString();
+    const normalize = (v: unknown) => (v === undefined ? null : v);
     const insertMany = db.transaction((items) => {
       let count = 0;
       for (const q of items) {
-        const info = stmt.run({ ...q, createdAt: now });
+        const params: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(q)) params[k] = normalize(v);
+        params.createdAt = now;
+        const info = stmt.run(params);
         if (info.changes > 0) count++;
       }
       return count;

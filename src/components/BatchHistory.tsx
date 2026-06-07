@@ -6,6 +6,7 @@ import { api } from '../utils/api';
 
 const BatchHistory: React.FC = () => {
   const batches = useDashboardStore((s) => s.batches);
+  const filters = useDashboardStore((s) => s.filters);
   const deleteBatch = useDashboardStore((s) => s.deleteBatch);
   const setFilters = useDashboardStore((s) => s.setFilters);
   const loadExceptions = useDashboardStore((s) => s.loadExceptions);
@@ -29,7 +30,7 @@ const BatchHistory: React.FC = () => {
           导入批次历史
         </h3>
         <a
-          href={api.getExportUrl()}
+          href={api.getExportUrl(filters)}
           className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md bg-emerald-600/80 hover:bg-emerald-500 text-white transition-colors"
         >
           <Download size={14} />

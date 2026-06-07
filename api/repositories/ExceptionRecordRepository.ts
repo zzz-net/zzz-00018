@@ -62,10 +62,29 @@ export class ExceptionRecordRepository {
                @description, @reviewStatus, @reviewer, @reviewRemark, @reviewedAt, @importBatchId, @createdAt, @updatedAt)`
     );
     const now = new Date().toISOString();
+    const norm = (v: unknown) => (v === undefined || v === null ? null : v);
     const insertMany = db.transaction((items) => {
       let count = 0;
       for (const e of items) {
-        const info = stmt.run({ ...e, createdAt: now, updatedAt: now });
+        const info = stmt.run({
+          type: e.type,
+          poNo: norm(e.poNo),
+          receiptNo: norm(e.receiptNo),
+          qcNo: norm(e.qcNo),
+          sku: e.sku,
+          skuName: norm(e.skuName),
+          expectedQty: norm(e.expectedQty),
+          actualQty: norm(e.actualQty),
+          diffQty: norm(e.diffQty),
+          description: e.description,
+          reviewStatus: e.reviewStatus,
+          reviewer: norm(e.reviewer),
+          reviewRemark: norm(e.reviewRemark),
+          reviewedAt: norm(e.reviewedAt),
+          importBatchId: e.importBatchId,
+          createdAt: now,
+          updatedAt: now,
+        });
         if (info.changes > 0) count++;
       }
       return count;
@@ -143,6 +162,30 @@ export class ExceptionRecordRepository {
     db.prepare('DELETE FROM exception_record WHERE import_batch_id = ?').run(batchId);
   }
 
+  deleteAll(): void {
+    const db = getDb();
+    db.prepare('DELETE FROM exception_record').run();
+  }
+
+  findAllReviewed(): Map<string, { reviewStatus: ReviewStatus; reviewer?: string; reviewRemark?: string; reviewedAt?: string }> {
+    const db = getDb();
+    const rows = db.prepare(
+      `SELECT * FROM exception_record WHERE review_status != 'PENDING'`
+    ).all() as ExceptionRow[];
+    const keyOf = (r: ExceptionRow) =>
+      `${r.type}|${r.po_no ?? ''}|${r.receipt_no ?? ''}|${r.qc_no ?? ''}|${r.sku}`;
+    const map = new Map();
+    for (const r of rows) {
+      map.set(keyOf(r), {
+        reviewStatus: r.review_status,
+        reviewer: r.reviewer ?? undefined,
+        reviewRemark: r.review_remark ?? undefined,
+        reviewedAt: r.reviewed_at ?? undefined,
+      });
+    }
+    return map;
+  }
+
   countByStatus(status: ReviewStatus): number {
     const db = getDb();
     const row = db.prepare(
@@ -178,11 +221,32 @@ export class ExceptionRecordRepository {
     return result;
   }
 
-  findAllForExport(): ExceptionRecord[] {
+  findAllForExport(params: ExceptionQueryParams = {}): ExceptionRecord[] {
     const db = getDb();
+    const conditions: string[] = [];
+    const values: (string | number)[] = [];
+
+    if (params.type) {
+      conditions.push('type = ?');
+      values.push(params.type);
+    }
+    if (params.reviewStatus) {
+      conditions.push('review_status = ?');
+      values.push(params.reviewStatus);
+    }
+    if (params.sku) {
+      conditions.push('sku LIKE ?');
+      values.push(`%${params.sku}%`);
+    }
+    if (params.batchId) {
+      conditions.push('import_batch_id = ?');
+      values.push(params.batchId);
+    }
+
+    const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
     const rows = db.prepare(
-      'SELECT * FROM exception_record ORDER BY created_at DESC'
-    ).all() as ExceptionRow[];
+      `SELECT * FROM exception_record ${whereClause} ORDER BY created_at DESC`
+    ).all(...values) as ExceptionRow[];
     return rows.map(rowToException);
   }
 }

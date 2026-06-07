@@ -32,16 +32,34 @@ function rowToReceipt(row: ReceiptRow): ReceiptOrder {
 export class ReceiptOrderRepository {
   bulkInsert(items: Omit<ReceiptOrder, 'id' | 'createdAt'>[]): number {
     const db = getDb();
-    const stmt = db.prepare(
-      `INSERT OR IGNORE INTO receipt_order 
+    const existing = db.prepare(
+      'SELECT DISTINCT receipt_no, sku FROM receipt_order'
+    ).all() as { receipt_no: string; sku: string }[];
+    const existingKeys = new Set(existing.map((r) => `${r.receipt_no}|${r.sku}`));
+
+    const insertStmt = db.prepare(
+      `INSERT INTO receipt_order 
        (receipt_no, po_no, sku, quantity, received_date, warehouse, operator, import_batch_id, created_at)
        VALUES (@receiptNo, @poNo, @sku, @quantity, @receivedDate, @warehouse, @operator, @importBatchId, @createdAt)`
     );
     const now = new Date().toISOString();
+    const norm = (v: unknown) => (v === undefined || v === null ? null : v);
     const insertMany = db.transaction((items) => {
       let count = 0;
       for (const r of items) {
-        const info = stmt.run({ ...r, createdAt: now });
+        const key = `${r.receiptNo}|${r.sku}`;
+        if (existingKeys.has(key)) continue;
+        const info = insertStmt.run({
+          receiptNo: r.receiptNo,
+          poNo: r.poNo,
+          sku: r.sku,
+          quantity: r.quantity,
+          receivedDate: norm(r.receivedDate),
+          warehouse: norm(r.warehouse),
+          operator: norm(r.operator),
+          importBatchId: r.importBatchId,
+          createdAt: now,
+        });
         if (info.changes > 0) count++;
       }
       return count;

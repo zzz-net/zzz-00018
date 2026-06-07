@@ -38,10 +38,14 @@ export class PurchaseOrderRepository {
        VALUES (@poNo, @sku, @skuName, @quantity, @unit, @expectedDate, @supplier, @importBatchId, @createdAt)`
     );
     const now = new Date().toISOString();
+    const normalize = (v: unknown) => (v === undefined ? null : v);
     const insertMany = db.transaction((pos: typeof items) => {
       let count = 0;
       for (const po of pos) {
-        const info = stmt.run({ ...po, createdAt: now });
+        const params: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(po)) params[k] = normalize(v);
+        params.createdAt = now;
+        const info = stmt.run(params);
         if (info.changes > 0) count++;
       }
       return count;

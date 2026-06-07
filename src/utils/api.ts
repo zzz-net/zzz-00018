@@ -79,7 +79,18 @@ export const api = {
     });
   },
 
-  getExportUrl: () => `${API_BASE}/export`,
+  getExportUrl: (params?: ExceptionQueryParams) => {
+    const q = new URLSearchParams();
+    if (params) {
+      (Object.keys(params) as (keyof ExceptionQueryParams)[]).forEach((k) => {
+        const v = params[k];
+        if (v !== undefined && v !== null && v !== '' && k !== 'page' && k !== 'pageSize')
+          q.append(k, String(v));
+      });
+    }
+    const qs = q.toString();
+    return `${API_BASE}/export${qs ? '?' + qs : ''}`;
+  },
 };
 
 export default api;
